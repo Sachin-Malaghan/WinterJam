@@ -1,0 +1,10 @@
+* text=auto eol=lf
+*.gz binary
+*.wasm binary
+*.jpg binary
+src/fallback.js linguist-generated=true
+dist/** linguist-generated=true
+Dont-Wake-the-Snow.html linguist-generated=true
+assets/index.json linguist-generated=true
+src/fallback.js -whitespace
+dist/** -whitespace

@@ -6,19 +6,18 @@ import { village } from './scene.js'
 import { hud } from './hud.js'
 import { music } from './music.js'
 const itemNames = [
-  'PIP RESCUED',
+  '',
   'GOLDEN BELL',
   'ROYAL CROWN',
-  'COOLING POTION',
+  'SPEED POTION',
   'ICE OPAL',
   'FROST KEY',
-  'VAULT',
-  'WARM MITTEN',
+  'LOST CHEST',
+  'SHIELD MITTEN',
   'WISHING STAR',
-  'NOISY FLAKE',
-  'SLEEPER!',
+  'DASH REFILL',
 ]
-const key = 'winter-best-v1'
+const key = 'lantern-square-v1'
 const canvas = document.querySelector('#world'),
   panel = document.querySelector('#hud'),
   loading = document.querySelector('#loading')
@@ -53,15 +52,17 @@ async function play() {
     input.joy = { id: null, x: 0, z: 0 }
   }
   const array = (addr, n) => new Float32Array(core.memory.buffer, addr, n)
-  let seed = Date.now() >>> 0
-  core.start(seed, 0, 0, 0)
+
+  core.start(Date.now() >>> 0, 0, 0, 0)
   const f = array(core.data(), S.Total),
-    piles = array(core.caches(), core.size() * 5),
-    balls = array(core.hazards(), 15)
+    piles = array(core.caches(), core.size() * 4)
+  const lots = array(core.buildings(), core.buildingCount() * 6)
   const game = {
     f,
     piles,
-    balls,
+    lots,
+    span: core.span(),
+    radius: core.radius(),
     input,
     title: true,
     help: false,
@@ -73,7 +74,7 @@ async function play() {
   function suspend() {
     background = document.hidden || hostPaused
     clear()
-    if (background && !game.title && f[S.Phase] < 5) game.paused = true
+    if (background && !game.title) game.paused = true
     sound.pause(background || game.paused)
   }
   document.addEventListener('visibilitychange', suspend)
@@ -105,85 +106,86 @@ async function play() {
       host = { storage: window.localStorage }
     } catch {}
   }
-  async function readBest() {
+
+  let started = false
+  async function restore() {
     try {
-      game.record = Math.max(
-        game.record,
-        Number(await host?.storage.getItem(key)) || 0,
-      )
+      const data = JSON.parse((await host?.storage.getItem(key)) || 'null')
+      if (!data) return
+      const score = (n) =>
+        Number.isSafeInteger(n) && n >= 0 && n <= 2147483647 ? n : 0
+      f[S.Bank] += score(data.gold)
+      f[S.Escapes] += score(data.escapes)
+      f[S.Collections] |= score(data.book) & 511
+      game.record = f[S.Bank]
     } catch {}
   }
-  async function saveBest() {
-    if (f[S.Bank] <= game.record) return
-    game.record = f[S.Bank]
-    try {
-      await host?.storage.setItem(key, String(f[S.Bank]))
-    } catch {}
+  let saving = restore()
+  function save() {
+    saving = saving.then(async () => {
+      game.record = f[S.Bank]
+      const data = JSON.stringify({
+        gold: f[S.Bank],
+        escapes: f[S.Escapes],
+        book: f[S.Collections],
+      })
+      try {
+        await host?.storage.setItem(key, data)
+      } catch {}
+    })
   }
-  readBest()
   const scene = village(await renderer(canvas))
   let time = 0,
     last = 0,
     acc = 0,
-    sequence = 0,
-    previousFind = -1,
-    previousMask = 0
-  function begin(retry = false) {
-    const camp = retry && f[S.Phase] === 6 && f[S.Bank] > 0
-    if (!camp) seed = (Math.random() * 4294967296) >>> 0
-    core.start(seed, camp ? 1 : 0, camp ? f[S.Bank] : 0, 0)
-    clear()
-    scene.reset()
-    game.title = game.help = game.paused = false
-    game.toast.life = 0
-    sequence = previousMask = 0
-    previousFind = -1
-    acc = 0
-    sound.pause(false)
-  }
+    sequence = 0
   const toast = (text, bad = false, life = 1.74) =>
     (game.toast = { text, bad, life })
   function event() {
-    const ev = f[S.Event],
-      i = f[S.Last],
-      item = piles[i * 5 + 2]
-    if (i >= 0 && i !== previousFind) {
-      previousFind = i
-      scene.spray(piles[i * 5], piles[i * 5 + 1], 37)
-      scene.spray(piles[i * 5], piles[i * 5 + 1], 13, 3, 0.84)
-      if (f[S.Phase] < 5) {
-        let reward = itemNames[item] + '  +' + f[S.LastGold]
-        if (item === 3) reward = 'POTION   •   WAKE ↓'
-        if (item === 7) reward = 'MITTEN   •   +1 ♥   •   QUIET'
-        if (f[S.Mask] !== previousMask)
-          reward =
-            ['', 'MARKET', 'LAKE', 'PINES'][piles[i * 5 + 4]] +
-            ' SEAL   +' +
-            f[S.LastGold]
-        toast(reward)
-      }
-      previousMask = f[S.Mask]
-    }
     if (sequence === f[S.Seq]) return
     sequence = f[S.Seq]
+    const ev = f[S.Event],
+      i = f[S.Last],
+      item = piles[i * 4 + 2]
     sound.cue(ev, item)
+    const nearest = (a, b) => a - game.span * Math.round((a - b) / game.span)
+    const spray = (tint = 0) =>
+      scene.spray(
+        nearest(piles[i * 4], f[S.X]),
+        nearest(piles[i * 4 + 1], f[S.Z]),
+        31,
+        tint,
+      )
     switch (ev) {
+      case 2:
+        spray()
+        spray(3)
+        toast(itemNames[item] + '  +' + f[S.LastGold])
+        save()
+        break
       case 3:
-        scene.spray(f[S.GX], f[S.GZ], 48, 0, 1.46)
+        spray(2)
         scene.kick()
-        toast(item === 10 ? 'SLEEPER!   +450    RUN!' : 'RUN!', true)
+        toast('GHOST!   RUN HOME', true, 1.9)
         break
       case 4:
         scene.kick()
-        toast('OUCH!   −1 ♥', true, 1)
+        scene.spray(f[S.X], f[S.Z], 18, 3)
+        toast(
+          f[S.LastGold] ? 'GHOST STOLE  ' + f[S.LastGold] : 'DASH AWAY!',
+          true,
+          1.25,
+        )
         break
       case 5:
-        scene.spray(4.29, 15.5, 43, 3, 1.24)
-        toast('SLED   •   CHECKPOINT', false, 2.1)
-        saveBest()
-        break
       case 6:
-        saveBest()
+        scene.spray(f[S.X], f[S.Z], 46, 3, 1.24)
+        toast(
+          'SAFE!   +' + f[S.Bonus] + '    •    ESCAPE ' + f[S.Escapes],
+          false,
+          2.35,
+        )
+        save()
         break
       case 8:
         scene.spray(f[S.X], f[S.Z], 11, 0, 0.536)
@@ -192,13 +194,14 @@ async function play() {
         scene.spray(f[S.X], f[S.Z], 16, 2, 0.74)
         break
       case 10:
-        toast('FIND ALL 3 SEALS', true)
+        toast('MITTEN BLOCKED THE GHOST')
         break
       case 11:
-        toast('HE’S ASLEEP')
+        toast('TREASURE BANKED')
+        save()
         break
       case 12:
-        toast('GET CLOSER TO A  ?', false, 1)
+        toast('DIG NEAR A  ?', false, 0.97)
         break
     }
   }
@@ -217,35 +220,35 @@ async function play() {
       game.help = false
       return
     }
-    if (id === 'start' || id === 'retry') {
-      begin(id === 'retry')
+
+    if (id === 'start') {
+      game.title = game.paused = game.help = false
+      clear()
+      if (!started) {
+        scene.reset()
+        started = true
+        toast('EXPLORE   •   DIG AT  ?', false, 3.5)
+      }
+      sound.pause(false)
       sound.cue(0)
       return
     }
     if (id === 'home') {
-      begin()
+      game.paused = false
       game.title = true
+      game.continue = true
+      clear()
+      sound.pause(false)
       return
     }
-    if (
-      (id === 'pause' || id === 'resume') &&
-      !game.title &&
-      f[S.Phase] !== 5 &&
-      f[S.Phase] !== 6
-    ) {
+    if ((id === 'pause' || id === 'resume') && !game.title) {
       game.paused = !game.paused
       clear()
       sound.pause(game.paused)
       return
     }
     if (game.title || game.paused) return
-    if (f[S.Phase] >= 7) {
-      if (id === 'yes' || id === 'no') {
-        core.choose(id === 'yes' ? 1 : 0)
-        event()
-        clear()
-      }
-    } else input.buttons |= { dig: 1, dash: 2, jump: 4 }[id] || 0
+    input.buttons |= { dig: 1, dash: 2, jump: 4 }[id] || 0
   }
   const actions = {
     KeyE: 'dig',
@@ -270,13 +273,8 @@ async function play() {
     if (e.code === 'Enter') {
       if (game.paused) act('resume')
       else if (game.title) act('start')
-      else if (f[S.Phase] === 5 || f[S.Phase] === 6) act('retry')
-      else if (f[S.Phase] >= 7) act('yes')
+
       return
-    }
-    if (f[S.Phase] >= 7 && !game.paused) {
-      if (e.code === 'Digit1') act('no')
-      if (e.code === 'Digit2') act('yes')
     }
     if (actions[e.code]) act(actions[e.code])
   })
@@ -297,7 +295,7 @@ async function play() {
     const x = e.clientX / ui.scale,
       y = e.clientY / ui.scale
     const id = ui.hit(x, y)
-    if (id === 'joy' && !game.title && !game.paused && f[S.Phase] < 5) {
+    if (id === 'joy' && !game.title && !game.paused) {
       input.joy.id = e.pointerId
       move(e)
     } else if (id) act(id)
@@ -321,13 +319,13 @@ async function play() {
       if (!game.paused) {
         time += dt
         game.toast.life -= dt
-        if (!game.title && f[S.Phase] < 5) {
+        if (!game.title) {
           const x =
             is('ArrowRight', 'KeyD') - is('ArrowLeft', 'KeyA') + input.joy.x
           const z =
             is('ArrowDown', 'KeyS') - is('ArrowUp', 'KeyW') + input.joy.z
           acc += dt
-          while (acc >= step && f[S.Phase] < 5) {
+          while (acc >= step) {
             core.step(step, x, z, input.buttons)
             input.buttons = 0
             acc -= step

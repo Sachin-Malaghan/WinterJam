@@ -1,7 +1,5 @@
-// Don't Wake the Snow | deterministic simulation. No OS, heap, or libc
-// dependency. Float data at the JS boundary keeps the same ABI for WebAssembly
-// and wasm2js.
-using u32 = unsigned;
+// Don't Wake the Snow • Lantern Square. All streets exist on one continuous,
+// wrapping map. Only scenery has a collision footprint. The ghost ignores it.
 #define API extern "C" __attribute__((visibility("default")))
 enum Index {
   X,
@@ -9,11 +7,9 @@ enum Index {
   Yaw,
   Travel,
   Speed,
-  Phase,
-  Wake,
+  Escapes,
   Pack,
   Bank,
-  Hearts,
   Dash,
   Jump,
   Strike,
@@ -22,80 +18,69 @@ enum Index {
   Active,
   GX,
   GZ,
-  Threat,
   Chasing,
   Invincible,
   Find,
   Last,
-  Mask,
   Count,
-  Delay,
   Event,
-  First,
-  StageTime,
-  Chill,
   Stamina,
-  TargetX,
-  TargetZ,
-  Streak,
-  Region,
   Grow,
   PX,
   PZ,
   PYaw,
-  Timer,
   Seq,
-  Carry,
-  Slide,
   LastGold,
-  Upgrade,
+  Shield,
   Power,
-  Attempts,
+  Cheer,
+  Collections,
+  Home,
+  Distance,
+  Hits,
+  Bonus,
   Total
 };
-enum Mode { RESCUE, BELL, ESCAPE, ROAM, FINAL, WIN, LOST, OFFER, VAULT };
 enum Item {
-  PENGUIN,
-  GOLD_BELL,
+  BELL = 1,
   CROWN,
   POTION,
   OPAL,
   KEY,
-  CURSE,
+  CHEST,
   MITTEN,
   STAR,
   FROST,
-  MIMIC
+  GHOST
 };
 enum Cue {
   NONE,
   DIG,
   REVEAL,
-  RUN,
-  HURT,
-  CAMP,
-  CLEAR,
-  LOSE,
+  WAKE,
+  HIT,
+  SAFE,
+  FESTIVAL,
+  DECOY,
   LEAP,
   DASH,
-  LOCKED,
-  SAFE,
-  TOOFAR,
-  STORM
-};
-struct V {
-  float x, z;
+  WARD,
+  DEPOSIT,
+  TOOFAR
 };
 struct Cache {
-  float x, z, type, done, area;
+  float x, z, type, cooldown;
 };
-struct Ball {
-  float x, z, active;
+struct Lot {
+  float x, z, style, radius, angle, scale;
 };
-static float f[Total];
-static Cache piles[25];
-static Ball balls[5];
-static int n;
+static constexpr float City = 120, Radius = 4.15f;
+static constexpr int N = 144;
+static Cache piles[N];
+static Lot lots[N];
+static int n, nlots;
+static float f[Total], vx, vz;
+static int quiet;
 static float sq(float a) { return a * a; }
 static float dist(float x, float z) { return __builtin_sqrtf(x * x + z * z); }
 static float min(float a, float b) { return a < b ? a : b; }
@@ -129,387 +114,344 @@ static void yaw(float goal, float dt) {
   if (f[Yaw] < -3.141593f)
     f[Yaw] += 6.283185f;
 }
+
 static void emit(int id) {
   f[Event] = id;
   f[Seq]++;
 }
-static void cache(float x, float z, int what, int district) {
-  piles[n++] = {x, z, (float)what, 0, (float)district};
+static float wrap(float v) {
+  return v - City * __builtin_floorf(v / City + .5f);
 }
-static float vx, vz;
-static V track[128];
-static int tip;
-static void initTrack() {
-  for (auto &p : track)
-    p = {f[X], f[Z]};
-  tip = 0;
-  f[PX] = f[X] - .78f;
-  f[PZ] = f[Z] + .35f;
+static void lot(float x, float z, int kind, float radius, float angle,
+                float scale) {
+  lots[nlots++] = {x, z, (float)kind, radius * scale, angle, scale};
+}
+static void blocks() {
+  nlots = 0;
+  unsigned saved = seed;
+  seed = 89314;
+  // Four open lots around the square and a skating pond to the northeast.
+  for (int j = -6; j < 6; j++)
+    for (int i = -6; i < 6; i++) {
+      float x = i * 10 + 5, z = j * 10 + 5;
+      if (absf(x) < 6 && absf(z) < 6)
+        continue;
+      if (dist(x - 25, z + 25) < 10.1f)
+        continue;
+      int kind = int(rnd() * 10);
+      if (x < -20 && z > 0 && kind < 5)
+        kind = 7;
+      if (x > 16 && z > 10 && kind < 5)
+        kind = 5;
+      if (kind == 9)
+        kind = 0;
+      if (z == -5 && x == 15)
+        kind = 8;
+      if (z == -5 && x == -15)
+        kind = 1;
+      if (z == 5 && x == 15)
+        kind = 5;
+      float radius = kind < 5    ? 1.99f
+                     : kind == 5 ? 1.55f
+                     : kind == 6 ? .93f
+                     : kind == 7 ? 1.2f
+                                 : 1.65f;
+      lot(x, z, kind, radius, (rnd() - .5f) * 1.4f, .92f + rnd() * .26f);
+    }
+  lot(0, -5.85f, 9, 1.38f, 0, 1);
+  seed = saved;
+}
+static int roll() {
+  const int table[] = {BELL,   CROWN, POTION, OPAL, KEY,   CHEST,
+                       MITTEN, STAR,  FROST,  OPAL, CROWN, KEY};
+  return rnd() < .208f ? GHOST : table[(int)(rnd() * 12)];
+}
+static void scatter() {
+  n = 0;
+  for (int j = -6; j < 6; j++)
+    for (int i = -6; i < 6; i++) {
+      if (!i && !j)
+        continue;
+      float x = 10 * i + (rnd() - .5f) * 3.45f,
+            z = 10 * j + (rnd() - .5f) * 3.45f;
+      if (!i && absf(z) < 12) {
+        x = j > 0 ? 1.5f : -2.6f;
+        z = j > 0 ? 8.4f : -10.6f;
+      }
+      if (!j && absf(x) < 12)
+        x = i > 0 ? 8.6f : -8.6f;
+      piles[n++] = {x, z, (float)roll(), 0};
+    }
+  // One haunted mound somewhere around the square, reshuffled on each return.
+  int ring[4], idx = 0;
+  for (int i = 0; i < n; i++) {
+    auto &p = piles[i];
+    if (dist(p.x, p.z) < 11.5f) {
+      ring[idx++] = i;
+      if (p.type == GHOST)
+        p.type = STAR;
+    }
+  }
+  if (idx)
+    piles[ring[(int)(rnd() * idx)]].type = GHOST;
+  quiet = 0;
 }
 API float *data() { return f; }
-API Cache *caches() { return piles; }
-API Ball *hazards() { return balls; }
 API int size() { return n; }
-API void start(unsigned s, int checkpoint, int gold, int skin) {
+API Cache *caches() { return piles; }
+API Lot *buildings() { return lots; }
+API int buildingCount() { return nlots; }
+API float span() { return City; }
+API float radius() { return Radius; }
+API void start(unsigned s, int gold, int rescued, int book) {
   for (int i = 0; i < Total; i++)
     f[i] = 0;
   seed = s;
-  n = 0;
+  blocks();
+  scatter();
   vx = vz = 0;
-  f[X] = checkpoint ? 3.2f : -5.2f;
-  f[Z] = checkpoint ? 15.6f : 1.27f;
-  f[Yaw] = .68f;
+  f[Bank] = gold;
+  f[Escapes] = rescued;
+  f[Collections] = book;
+  f[Home] = 1;
+  f[Yaw] = .24f;
+  f[PX] = -1.24f;
+  f[PZ] = .56f;
   f[Near] = f[Active] = f[Last] = -1;
-  f[Hearts] = 3;
-  f[Phase] = checkpoint ? ROAM : RESCUE;
-  f[Carry] = checkpoint;
-  f[Bank] = checkpoint ? gold : 0;
-  f[Upgrade] = skin;
-  cache(-3.8f, 2.66f, PENGUIN, 0);
-  cache(2.6f, 3.48f, GOLD_BELL, 0);
-  if (checkpoint) {
-    piles[0].done = piles[1].done = 1;
-    f[Count] = 2;
-  }
-  // Each district grants its seal on the first discovery. Extras are optional.
-  const V spots[] = {{-3.07f, 25.02f}, {4.32f, 23.44f},  {.25f, 28.06f},
-                     {-5.51f, 31.22f}, {3.92f, 34.33f},  {-4.06f, 40.2f},
-                     {2.05f, 42.34f},  {-.82f, 47.12f},  {5.35f, 48.67f},
-                     {-4.48f, 50.16f}, {-1.48f, 57.64f}, {4.65f, 56.84f},
-                     {-5.17f, 61.8f},  {.75f, 62.24f},   {-3.31f, 66.07f}};
-  const int items[] = {CROWN, POTION, OPAL, MITTEN, FROST, STAR};
-  for (int i = 0; i < 15; i++) {
-    int zone = i / 5 + 1, kind = items[int(rnd() * 6)];
-    if (i % 5 == 0)
-      kind = zone == 1 ? CROWN : zone == 2 ? OPAL : KEY;
-    if (i % 5 == 2)
-      kind = POTION;
-    cache(spots[i].x + (rnd() - .5f) * .89f, spots[i].z + (rnd() - .5f) * .77f,
-          kind, zone);
-  }
-  // One unmarked sleeper per district, always away from its first pair of
-  // caches.
-  for (int j = 0; j < 3; j++)
-    piles[5 * j + 4 + (int)(rnd() * 3)].type = MIMIC;
-  cache(4.3f, 69.05f, CURSE, 4);
-  for (auto &b : balls)
-    b = {0, 0, 0};
-  f[GX] = 4.63f;
-  f[GZ] = 0;
-  initTrack();
-}
-static bool blocked(float x, float z) {
-  if (z < -2.3f || z > 84.56f || absf(x) > 8.05f)
-    return true;
-  if ((f[Phase] < ESCAPE && z > 6.27f) || (f[Phase] == ESCAPE && z > 17.15f))
-    return true;
-  if (f[Phase] == ROAM && (z < 12.36f || z > 71.63f))
-    return true;
-  if (z < 6.35f)
-    return x < -7.35f || x > 7.53f;
-  if (z < 12.06f)
-    return absf(x - 1.8f) > 1.057f;
-  if (z < 18.3f && ((x < -4.12f && z > 14.2f) || (x > 6.33f && z > 15.27f)))
-    return true;
-  if (z > 73.63f && z < 77.8f && absf(x) > 5.63f)
-    return true;
-  if (z > 19.57f && z < 21.36f && x > 4.94f)
-    return true;
-  if (sq(x) + sq(z - 76.3f) < 7.f)
-    return true;
-  return false;
-}
-static void danger(bool last) {
-  f[Grow] = 0;
-  f[Chasing] = 1;
-  f[Threat] = last ? 50 : 10.2f;
-  if (f[Phase] == ESCAPE) {
-    f[GX] = 4.63f;
-    f[GZ] = -.42f;
-  } else {
-    f[GX] = clamp(f[X] + (f[X] > 0 ? -3.77f : 3.77f), -7, 7);
-    f[GZ] = f[Z] - 3.51f;
-  }
-  f[Invincible] = 2.1f;
-  emit(RUN);
-}
-static void finish() {
-  // Taking the time to uncover every surprise before opening the vault pays
-  // off.
-  if (f[Count] == n)
-    f[Pack] += 1000;
-  f[Bank] += f[Pack];
-  f[Pack] = 0;
-  f[Phase] = WIN;
-  f[Chasing] = 0;
-  f[Delay] = 0;
-  emit(CLEAR);
-}
-API void choose(int yes) {
-  if (f[Phase] == OFFER) {
-    f[Phase] = ESCAPE;
-    f[Delay] = 0;
-    if (yes) {
-      f[Pack] += 500;
-      f[Wake] = 100;
-      danger(true);
-    } else {
-      emit(SAFE);
-    }
-  } else if (f[Phase] == VAULT) {
-    if (yes) {
-      f[Pack] += 1000;
-      f[Wake] = 100;
-      f[Phase] = FINAL;
-      danger(true);
-    } else
-      finish();
-  }
-}
-static void reveal() {
-  int i = (int)f[Active];
-  Cache &p = piles[i];
-  p.done = 1;
-  f[Last] = i;
-  f[Find] = 2.1f;
-  f[Count]++;
-  f[LastGold] = 0;
-  int type = (int)p.type;
-  if (p.area == 0)
-    f[Wake] += 32;
-  else
-    f[Wake] = min(100, f[Wake] + (f[Chill] > 0 ? 6 : 16));
-  if (f[Chill] > 0)
-    f[Chill]--;
-  int gold = 0;
-  switch (type) {
-  case PENGUIN:
-    f[Phase] = BELL;
-    f[Carry] = 1;
-    gold = 100;
-    break;
-  case GOLD_BELL:
-    f[Phase] = OFFER;
-    break;
-  case CROWN:
-    gold = 250;
-    break;
-  case POTION:
-    f[Wake] = max(0, f[Wake] - 44);
-    gold = 65;
-    break;
-  case OPAL:
-    gold = 300;
-    break;
-  case KEY:
-    gold = 200;
-    break;
-  case MITTEN:
-    gold = 125;
-    f[Chill] = 2;
-    f[Hearts] = min(3, f[Hearts] + 1);
-    break;
-  case STAR:
-    gold = 400;
-    break;
-  case FROST:
-    gold = 160;
-    f[Wake] = min(100, f[Wake] + 17);
-    break;
-  case MIMIC:
-    gold = 450;
-    f[Wake] = 100;
-    break;
-  case CURSE:
-    f[Phase] = VAULT;
-    break;
-  }
-  if (p.area >= 1 && p.area <= 3)
-    f[Mask] = (int)f[Mask] | (1 << ((int)p.area - 1));
-  f[Pack] += gold;
-  f[LastGold] = gold;
-  emit(REVEAL);
-  if (f[Phase] == ROAM && f[Wake] >= 100 && !f[Chasing])
-    danger(false);
-}
-static void hurt(float ax, float az) {
-  if (f[Invincible] > 0 || f[Jump] > .095f || f[Dash] > 0)
-    return;
-  f[Hearts]--;
-  f[Invincible] = 1.84f;
-  f[GX] -= ax * 2.31f;
-  f[GZ] -= az * 2.31f;
-  if (f[Hearts] <= 0) {
-    f[Phase] = LOST;
-    emit(LOSE);
-  } else
-    emit(HURT);
 }
 static void scan() {
   f[Near] = -1;
-  float d = 2.37f;
+  float d = 2.49f;
   for (int i = 0; i < n; i++) {
-    Cache p = piles[i];
-    if (p.done)
+    auto &p = piles[i];
+    if (p.cooldown > 0)
       continue;
-    if (f[Phase] == RESCUE && i != 0)
+    float dx = wrap(p.x - f[X]), dz = wrap(p.z - f[Z]);
+    if (absf(dx) > d || absf(dz) > d)
       continue;
-    if (f[Phase] == BELL && i != 1)
-      continue;
-    if (f[Phase] != ROAM && i > 1)
-      continue;
-    float a = dist(f[X] - p.x, f[Z] - p.z);
-    if (a < d) {
+    float len = dist(dx, dz);
+    if (len < d) {
+      d = len;
       f[Near] = i;
-      d = a;
     }
   }
 }
-API void step(float dt, float ix, float iz, int buttons) {
-  int mode = (int)f[Phase];
-  if (mode >= WIN)
+static void wake(int i) {
+  auto &p = piles[i];
+  p.cooldown = 22;
+  f[Last] = i;
+  f[LastGold] = f[Find] = 0;
+  f[GX] = f[X] + wrap(p.x - f[X]);
+  f[GZ] = f[Z] + wrap(p.z - f[Z]);
+  f[Chasing] = 1;
+  f[Grow] = 0;
+  f[Invincible] = 1.64f;
+  f[Hits] = 0;
+  emit(WAKE);
+}
+static void reveal(int i) {
+  auto &p = piles[i];
+  // Bad-luck protection: a long streak of loot always leads to a ghost.
+  if (!f[Chasing] && (p.type == GHOST || quiet >= 5)) {
+    p.type = GHOST;
+    wake(i);
     return;
-  dt = clamp(dt, 0, .035f);
+  }
+  if (p.type == GHOST)
+    p.type = CHEST;
+  quiet++;
+  const int values[] = {0, 90, 250, 70, 160, 120, 300, 100, 450, 140};
+  int type = (int)p.type;
+  f[Last] = i;
+  f[Find] = 2.1f;
+  f[Count]++;
+  p.cooldown = 23 + 12 * rnd();
+  f[LastGold] = values[type] * (f[Chasing] ? 2 : 1);
+  f[Pack] += f[LastGold];
+  f[Collections] = (int)f[Collections] | (1 << (type - 1));
+  if (type == POTION)
+    f[Power] = 9;
+  if (type == MITTEN)
+    f[Shield] = 1;
+  if (type == FROST)
+    f[Stamina] = 0;
+  emit(REVEAL);
+}
+static void enterSquare() {
+  bool chase = f[Chasing];
+  f[Bonus] = 0;
+  if (chase) {
+    f[Escapes]++;
+    f[Cheer] = 1.85f;
+    f[Chasing] = f[Grow] = 0;
+    f[Bonus] = f[Hits] == 0 ? 350 : 150;
+    f[Find] = 0;
+    f[Last] = f[Active] = -1;
+    f[Strike] = 0;
+    scatter();
+    emit((int)f[Escapes] % 3 == 0 ? FESTIVAL : SAFE);
+  } else if (f[Pack] > 0)
+    emit(DEPOSIT);
+  f[Bank] += f[Pack] + f[Bonus];
+  f[Pack] = 0;
+}
+static void pursue(float dt) {
+  f[Grow] = min(1, f[Grow] + dt * 2.12f);
+  if (f[Grow] < 1)
+    return;
+  float dx = wrap(f[X] - f[GX]), dz = wrap(f[Z] - f[GZ]);
+  float d = max(.001f, dist(dx, dz)), x = dx / d, z = dz / d;
+  // Keep the explorer visible while the ghost materializes or recoils.
+  if (f[Invincible] > .26f && d < 2.7f) {
+    if (d < .01f) {
+      x = 1;
+      z = 0;
+    }
+    float drift = min(2.7f - d, dt * 6);
+    f[GX] -= x * drift;
+    f[GZ] -= z * drift;
+    return;
+  }
+  // The ghost can pass through walls, sprint when far behind and lunge in
+  // bursts.
+  float pace = 5.54f + min(.92f, f[Escapes] * .085f);
+  if (d > 9)
+    pace += min(5, (d - 9) * .7f);
+  if (f[Time] - 4 * (int)(f[Time] / 4) > 3.38f)
+    pace += 1.65f;
+  float advance = min(dt * pace, max(0, d - (f[Invincible] > .26f ? 2.7f : 0)));
+  f[GX] += x * advance;
+  f[GZ] += z * advance;
+  if (d > 1.34f || f[Invincible] > 0 || f[Jump] > .075f || f[Dash] > 0)
+    return;
+  f[Invincible] = 2.42f;
+  if (d < .01f)
+    x = 1;
+  f[GX] -= x * 5.66f;
+  f[GZ] -= z * 5.66f;
+  if (f[Shield]) {
+    f[Shield] = 0;
+    emit(WARD);
+    return;
+  }
+  f[Hits]++;
+  int stolen = (int)(f[Pack] * .2f);
+  f[Pack] -= stolen;
+  f[LastGold] = stolen;
+  f[Stamina] = 0;
+  emit(HIT);
+}
+static void move(float dt, float ix, float iz) {
+  float dx = wrap(f[X] - 25), dz = wrap(f[Z] + 25);
+  bool ice = sq(dx) + sq(1.12f * dz) < 90;
+  float k = min(1, dt * (ice ? 5.62f : 20));
+  float speed = f[Dash] > 0 ? 15.6f : f[Power] > 0 ? 8.6f : 6.68f;
+  vx += (ix * speed - vx) * k;
+  vz += (iz * speed - vz) * k;
+  float x = f[X] + dt * vx, z = f[Z] + dt * vz;
+  // Slide around a cottage or a tree. Streets continue through the map seam.
+  for (int j = 0; j < nlots; j++) {
+    const auto &l = lots[j];
+    float a = wrap(x - l.x), b = wrap(z - l.z);
+    if (absf(a) > l.radius || absf(b) > l.radius)
+      continue;
+    float d = dist(a, b);
+    if (d < l.radius && d > .001f) {
+      // A head-on approach follows the rounded edge instead of getting stuck.
+      float tangent = (-b * vx + a * vz) / d;
+      float pace = dist(vx, vz);
+      if (absf(tangent) < .6f * pace) {
+        float slide =
+            (tangent < 0 ? -1.f : 1.f) * (.6f * pace - absf(tangent)) * dt / d;
+        x -= b * slide;
+        z += a * slide;
+      }
+      float push = (l.radius - d) / d;
+      x += a * push;
+      z += b * push;
+    }
+  }
+  float moved = dist(x - f[X], z - f[Z]);
+  f[Travel] += moved;
+  f[Speed] = moved / dt;
+  f[X] = x;
+  f[Z] = z;
+  if (absf(ix) + absf(iz) > .075f)
+    yaw(turn(ix, iz), dt);
+}
+API void step(float dt, float ix, float iz, int buttons) {
+  dt = clamp(dt, .00001f, .035f);
   f[Time] += dt;
-  f[StageTime] += dt;
-
-  f[Jump] = max(0, f[Jump] - dt);
-  f[Dash] = max(0, f[Dash] - dt);
-  f[Stamina] = max(0, f[Stamina] - dt);
-  f[Invincible] = max(0, f[Invincible] - dt);
-  f[Find] = max(0, f[Find] - dt);
-  f[Delay] = max(0, f[Delay] - dt);
-  scan();
+  const int timers[] = {Jump, Dash, Stamina, Invincible, Power, Cheer, Find};
+  for (int id : timers)
+    f[id] = max(0, f[id] - dt);
+  for (int i = 0; i < n; i++) {
+    auto &p = piles[i];
+    if (p.cooldown <= 0)
+      continue;
+    p.cooldown -= dt;
+    if (p.cooldown <= 0) {
+      p.cooldown = 0;
+      p.type = (float)roll();
+    }
+  }
   float l = dist(ix, iz);
   if (l > 1) {
     ix /= l;
     iz /= l;
   }
-  if ((buttons & 2) && !f[Stamina] && !f[Strike]) {
-    f[Dash] = .255f;
-    f[Stamina] = 2.17f;
+  if (buttons & 2 && !f[Stamina] && !f[Strike]) {
+    f[Dash] = .257f;
+    f[Stamina] = 1.82f;
     emit(DASH);
   }
-  if ((buttons & 4) && !f[Jump] && !f[Strike]) {
+  if (buttons & 4 && !f[Jump] && !f[Strike]) {
     f[Jump] = .689f;
     emit(LEAP);
   }
-  if ((buttons & 1) && !f[Strike] && !f[Jump]) {
-    int i = (int)f[Near];
-    if (i < 0) {
+  if (buttons & 1 && !f[Strike] && !f[Jump]) {
+    scan();
+    if (f[Near] < 0)
       emit(TOOFAR);
-    } else if (piles[i].type == CURSE && (int)f[Mask] != 7) {
-      emit(LOCKED);
-    } else {
+    else {
       f[Strike] = .64f;
-      f[Active] = i;
-      f[Speed] = 0;
+      f[Active] = f[Near];
       emit(DIG);
     }
   }
-  if (f[Strike] > 0) {
-    Cache &p = piles[(int)f[Active]];
-    // Step to the side when a dig starts right on top of the find.
-    // Leave the item and the explorer's face visible during the reveal.
-    float gap = p.x - f[X], side = (gap >= 0 ? 1.f : -1.f);
-    if (absf(gap) < 1.53f && absf(p.z - f[Z]) < 1.58f) {
-      float adjusted = f[X] - side * min(1.53f - absf(gap), dt * 5.6f);
-      if (!blocked(adjusted, f[Z]))
-        f[X] = adjusted;
-    }
-    yaw(turn(p.x - f[X], p.z - f[Z]), dt);
+  if (f[Strike]) {
+    int i = (int)f[Active];
+    auto &p = piles[i];
+    yaw(turn(wrap(p.x - f[X]), wrap(p.z - f[Z])), dt);
     f[Strike] = max(0, f[Strike] - dt);
-    if (f[Strike] <= .319f && !p.done)
-      reveal();
-    vx = vz = 0;
-    if (f[Phase] >= WIN)
-      return;
-  } else {
-    bool ice = sq(f[X] * .896f) + sq((f[Z] - 45) * 1.17f) < 67;
-    float k = min(1, dt * (ice ? 5.3f : 19));
-    float speed = f[Dash] > 0 ? 11.55f : 5.25f;
-    vx += (ix * speed - vx) * k;
-    vz += (iz * speed - vz) * k;
-    float x = f[X], z = f[Z], nx = x + vx * dt, nz = z + vz * dt;
-    // Let the edge of the bridge guide a slightly off-centre approach.
-    if (mode == ESCAPE && z > 5.63f && z < 7 && iz > .3f && absf(ix) < .4f &&
-        absf(x - 1.8f) < 2.1f)
-      nx += (1.8f - nx) * min(1, dt * 7);
-    if (!blocked(nx, z))
-      f[X] = nx;
-    if (!blocked(f[X], nz))
-      f[Z] = nz;
-    float moved = dist(f[X] - x, f[Z] - z);
-    f[Travel] += moved;
-    f[Speed] = moved / max(dt, .0001f);
-    if (l > .12f)
-      yaw(turn(ix, iz), dt);
-    if (dist(f[X] - track[tip].x, f[Z] - track[tip].z) > .128f) {
-      tip = (tip + 1) & 127;
-      track[tip] = {f[X], f[Z]};
-    }
-  }
-  auto pip = track[(tip + 119) & 127];
-  float dx = pip.x - f[PX], dz = pip.z - f[PZ];
-  float sep = dist(f[X] - f[PX], f[Z] - f[PZ]);
-  if (f[Speed] < .1f && (f[Z] < 6.25f || f[Z] > 12.1f)) {
-    float side = f[X] < 0 ? 1 : -1;
-    if (f[Phase] == BELL)
-      side = -1;
-    dx = f[X] + side * 1.25f - f[PX];
-    dz = f[Z] + .46f - f[PZ];
-    f[PX] += dx * min(1, dt * 5);
-    f[PZ] += dz * min(1, dt * 5);
-    f[PYaw] *= 1 - dt * 6;
-  } else if (dist(dx, dz) > .04f && sep > .89f) {
-    f[PX] += dx * min(1, dt * 13);
-    f[PZ] += dz * min(1, dt * 13);
-    f[PYaw] = turn(dx, dz) * .78f;
-  }
-  if (f[Chasing]) {
-    f[Grow] = min(1, f[Grow] + dt * .823f);
-    f[Threat] -= dt;
-    if (f[Grow] >= 1) {
-      float x = f[X] - f[GX], z = f[Z] - f[GZ], d = max(.01f, dist(x, z));
-      float speed = mode == FINAL ? 4.38f : mode == ROAM ? 3.68f : 3.65f;
-      f[GX] += x / d * dt * speed;
-      f[GZ] += z / d * dt * speed;
-      if (d < 1.595f)
-        hurt(x / d, z / d);
-    }
-    if (f[Threat] <= 0 && mode == ROAM) {
-      f[Chasing] = 0;
-      f[Wake] = 31;
-      emit(SAFE);
-    }
-  }
-  if (f[Phase] == LOST)
-    return;
-  const float rows[] = {28.3f, 41.52f, 48.63f, 60.8f, 73.2f};
-  for (int j = 0; j < 5; j++) {
-    float q = f[Time] + j * 2.5f;
-    float duration = 5.8f - .325f * j;
-    float u = q / duration - (int)(q / duration);
-    float x = (j % 2 ? -1 : 1) * (u * 24 - 12);
-    balls[j] = {x, rows[j], 1};
-    if (dist(f[X] - x, f[Z] - rows[j]) < .925f)
-      hurt(0, 0);
-  }
-  if (f[Phase] == LOST)
-    return;
-  if (mode == ESCAPE && f[Z] > 14.44f &&
-      dist(f[X] - 4.29f, f[Z] - 15.5f) < 2.09f) {
-    f[Phase] = ROAM;
-    f[Chasing] = 0;
-    f[Wake] = 0;
-    f[Bank] += f[Pack];
-    f[Pack] = 0;
-    f[Hearts] = 3;
-    f[StageTime] = 0;
-    emit(CAMP);
-  }
-  if (mode == FINAL && f[Z] > 78.41f && absf(f[X]) < 4.41f)
-    finish();
-  f[Region] = f[Z] < 12 ? 0 : f[Z] < 37 ? 1 : f[Z] < 53 ? 2 : f[Z] < 72 ? 3 : 4;
+    if (f[Strike] <= .319f && !p.cooldown)
+      reveal(i);
+    vx = vz = f[Speed] = 0;
+  } else
+    move(dt, ix, iz);
+  // Pip follows at a small lateral offset so the explorer never hides him for
+  // long.
+  float tx = f[X] + (vx > .1f ? -1.1f : 1.1f) - vx * .105f,
+        tz = f[Z] + .31f - vz * .185f;
+  f[PX] += (tx - f[PX]) * min(1, dt * 9);
+  f[PZ] += (tz - f[PZ]) * min(1, dt * 9);
+  f[PYaw] = f[Speed] > .36f ? f[Yaw] : -.3f;
+  float d = dist(wrap(f[X]), wrap(f[Z]));
+  f[Distance] = max(0, d - Radius);
+  if (d <= Radius && !f[Home])
+    enterSquare();
+  f[Home] = d <= Radius;
   scan();
+  // A close brush can rouse the hidden ghost even without pressing Dig.
+  if (!f[Home] && !f[Chasing] && !f[Strike] && !f[Jump] && f[Speed] > .15f &&
+      f[Near] >= 0) {
+    int i = (int)f[Near];
+    auto &p = piles[i];
+    if (p.type == GHOST && dist(wrap(f[X] - p.x), wrap(f[Z] - p.z)) < .94f) {
+      wake(i);
+      scan();
+    }
+  }
+  if (f[Chasing])
+    pursue(dt);
 }

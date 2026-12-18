@@ -142,13 +142,7 @@ export function music() {
   }
   function tick(game) {
     if (!c || blocked || muted) return
-    const key = game.title
-      ? 'title'
-      : game.f[S.Chasing]
-        ? 'chase'
-        : game.f[S.Phase] >= 5
-          ? 'menu'
-          : 'village'
+    const key = game.title ? 'title' : game.f[S.Chasing] ? 'chase' : 'village'
     const now = c.currentTime
     if (state !== key) {
       state = key
@@ -156,7 +150,7 @@ export function music() {
       when = now
       quietUntil = key === 'chase' ? 0 : quietUntil
     }
-    if (now < quietUntil || key === 'menu') return
+    if (now < quietUntil) return
     when = Math.max(now, when)
     const fast = state === 'chase',
       step = fast ? 0.137 : 0.234
@@ -213,11 +207,9 @@ export function music() {
       rush(t, 0.693, 0.57, 164)
       tone(146, t + 0.24, 0.511, 0.154, 'triangle', 344)
     }
-    if (ev === 4 || ev === 7) {
+    if (ev === 4) {
       rush(t, 0.447, 0.482, 322)
       tone(291, t, 0.521, 0.26, 'triangle', 64)
-      if (ev === 7)
-        [71, 69, 66, 59].forEach((n, j) => bell(n, t + j * 0.25, 0.11))
     }
     if (ev === 5 || ev === 6) carol(ev === 6)
     if (ev === 8) tone(236, t, 0.325, 0.125, 'sine', 711)

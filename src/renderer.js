@@ -1,3 +1,4 @@
+import { cityShaders } from './ground.js'
 import { mat4, vec3 } from 'gl-matrix'
 import geometry from '../assets/models.gz'
 import info from '../assets/index.json'
@@ -42,13 +43,20 @@ export async function renderer(canvas) {
     return { p, ...loc }
   }
   // Material identifiers must stay exact across a triangle, including on mobile GPUs.
-  const vertex = info.vs.replace('out vec4 color;', 'flat out vec4 color;')
-  const fragment = info.fs.replace('in vec4 color;', 'flat in vec4 color;')
+  const { vs: vertex, fs: fragment } = cityShaders(info)
   const depth = program(
     vertex,
     '#version 300 es\nprecision highp float;void main(){}',
   )
-  const surface = program(vertex, fragment)
+  // Give the explorer priority over the floating ghost in the camera pass.
+  // The light pass still uses true world positions for contact shadows.
+  const surface = program(
+    vertex.replace(
+      'gl_Position=vp*vec4(P,1);',
+      'gl_Position=vp*vec4(P,1); if(town && tint.a>=32.)gl_Position.z-=.19;',
+    ),
+    fragment,
+  )
   const atlas = gl.createTexture(),
     fbo = gl.createFramebuffer()
   const size = gl.getParameter(gl.MAX_TEXTURE_SIZE) >= 2048 ? 2048 : 1024
@@ -134,19 +142,26 @@ export async function renderer(canvas) {
   mat4.translate(pivot, pivot, [0, 4.296, 1.694])
   const inv = mat4.invert([], pivot),
     spin = mat4.create()
-  function prepare(cx, cz, hw, hh, t) {
+  let title = false,
+    heroX = 0,
+    heroZ = 0
+  function prepare(cx, cz, hw, hh, t, showTitle, x, z) {
+    title = showTitle
+    heroX = x
+    heroZ = z
     for (const m of groups) m.n = 0
     const center = [cx, 0, cz],
       up = [0, 1, 0]
-    mat4.lookAt(view, [cx, 0.618 * 27, cz + 0.7862 * 27], center, up)
-    mat4.ortho(projection, -hw, hw, -hh, hh, 0.01, 80)
+    mat4.lookAt(view, [cx, 0.618 * 48, cz + 0.7862 * 48], center, up)
+    mat4.ortho(projection, -hw, hw, -hh, hh, 0.01, 130)
     mat4.multiply(vp, projection, view)
     const anchor = [Math.round(cx * 4) / 4, 1, Math.round(cz * 4) / 4]
-    mat4.lookAt(light, vec3.scaleAndAdd([], anchor, sun, 37), anchor, up)
+    mat4.lookAt(light, vec3.scaleAndAdd([], anchor, sun, 62), anchor, up)
     const range = Math.max(17, hh * 1.9, hw + 2)
-    mat4.ortho(projection, -range, range, -range, range, 0.01, 85)
+    mat4.ortho(projection, -range, range, -range, range, 0.01, 135)
     mat4.multiply(light, projection, light)
     add('land', Math.round(cx), 0, Math.round(cz))
+    if (!title) return
     for (const { mesh: m, a } of models.world) {
       for (let i = 0; i < a.length; i += 20) {
         if (
@@ -177,7 +192,17 @@ export async function renderer(canvas) {
   ) {
     const c = Math.cos(yaw) * scale,
       s = Math.sin(yaw) * scale
+    const sceneryFlag = /^(idle|run|cheer|dig)/.test(id)
+      ? 32
+      : id.startsWith('lot') || id === 'sails' || id === 'square'
+        ? 16
+        : 0
     for (const { mesh: m, a } of models[id]) {
+      if (m.n + a.length > m.buffer.length) {
+        const next = new Float32Array(2 * (m.n + a.length))
+        next.set(m.buffer)
+        m.buffer = next
+      }
       const dst = m.buffer
       for (let i = 0; i < a.length; i += 20) {
         let j = m.n
@@ -204,12 +229,14 @@ export async function renderer(canvas) {
         const tint = coat && (green || berry) ? coat : null
         for (let k = 0; k < 3; k++)
           dst[j + 16 + k] = tint ? tint[k] : a[i + 16 + k]
-        dst[j + 19] = a[i + 19]
+        dst[j + 19] = a[i + 19] + sceneryFlag
       }
     }
   }
   function pass(p, w, h, matrix) {
     gl.useProgram(p.p)
+    gl.uniform1i(p.town, !title)
+    if (p.hero) gl.uniform2f(p.hero, heroX, heroZ)
     gl.viewport(0, 0, w, h)
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
     gl.uniformMatrix4fv(p.vp, false, matrix)
@@ -241,7 +268,9 @@ export async function renderer(canvas) {
     gl.bindTexture(gl.TEXTURE_2D, atlas)
     gl.useProgram(surface.p)
     gl.uniformMatrix4fv(surface.light, false, light)
-    gl.uniformMatrix4fv(surface.view, false, view)
+    const fogView = mat4.clone(view)
+    fogView[14] += 21
+    gl.uniformMatrix4fv(surface.view, false, fogView)
     gl.uniform3fv(surface.sun, sun)
     gl.uniform3f(surface.eye, 0, 920, 1150)
     gl.uniform1f(surface.seconds, time)

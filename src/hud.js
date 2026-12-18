@@ -144,7 +144,7 @@ export function hud(canvas) {
     spark(198, -47, 15, yellow)
     spark(-204, -41, 9)
     pill(0, 77, 271, 34, '#a72139')
-    label('F R O S T   V A U L T', 0, 77, 17)
+    label('L A N T E R N   S Q U A R E', 0, 77, 14)
     c.restore()
   }
   function marker(m, t, unit) {
@@ -167,7 +167,7 @@ export function hud(canvas) {
       return
     }
     const hot = m.kind === 'hot',
-      r = min(24, max(14, unit * 0.34)) * (hot ? 1.17 : 1)
+      r = min(19, max(11.75, unit * 0.414)) * (hot ? 1.17 : 1)
     if (!alarm && m.kind !== 'star')
       glow(x, y + 0.58 * unit, unit * 0.92, hot ? '255,223,76' : '112,255,255')
     if (m.kind !== 'star') {
@@ -186,7 +186,7 @@ export function hud(canvas) {
         )
       }
   }
-  function status(game) {
+  function status(game, world) {
     const { f } = game,
       y = top + 22
     const bw = portrait ? 101 : 125,
@@ -206,44 +206,61 @@ export function hud(canvas) {
       1,
       bw - 46,
     )
-    for (let i = 0; i < 3; i++)
+
+    if (f[S.Pack] > 0) {
+      rect(left + bw / 2, y + 36, bw - 5, 22, 10, navy)
       label(
-        '♥',
-        left + 19 + 25 * i,
-        y + 38,
-        25,
-        i < f[S.Hearts] ? red : '#8496aa',
-        navy,
-        3,
-      )
-    pill(wx + ww / 2, y, ww, 36)
-    const wake = Math.min(f[S.Wake], 100)
-    if (wake > 0) {
-      const b = ((ww - 9) * wake) / 100
-      rect(
-        wx + 4.5 + b / 2,
-        y,
-        b,
-        27,
+        'BAG   ' + f[S.Pack].toLocaleString('en-US'),
+        left + bw / 2,
+        y + 36,
         13,
-        wake >= 90 ? red : wake > 50 ? '#ffad08' : '#03bcb7',
+        yellow,
+        null,
+        0,
+        bw - 14,
       )
-      rect(wx + 4.5 + b / 2, y - 9, max(0, b - 19), 4, 2, '#ffffff66')
     }
-    label(
-      f[S.Chasing]
-        ? f[S.Phase] === 3
-          ? 'AWAKE!   ' + Math.ceil(f[S.Threat]) + 's'
-          : 'AWAKE!'
-        : 'WAKE   ' + wake + ' / 100',
-      wx + ww / 2,
-      y,
-      16,
-      cream,
-      navy,
-      3,
-      ww - 12,
-    )
+    const middle = wx + ww / 2
+    if (f[S.Chasing]) {
+      const b = Math.min(ww, 258)
+      pill(middle, y, b, 40, '#9e244a')
+      label(
+        'RUN HOME  •  ' + Math.ceil(f[S.Distance]) + ' m',
+        middle + 17,
+        y + 1,
+        17,
+        cream,
+        null,
+        0,
+        b - 55,
+      )
+      compass(world, middle - b / 2 + 22, y)
+    } else if (f[S.Home]) {
+      pill(middle, y, Math.min(ww, 230), 36, '#04575e')
+      label('LANTERN SQUARE', middle, y + 1, 16, '#aaffde', null, 0, ww - 10)
+    } else {
+      const b = Math.min(ww, 171)
+      pill(middle, y, b, 36)
+      label(
+        'ESCAPES    ' + f[S.Escapes],
+        middle,
+        y + 1,
+        16,
+        cream,
+        null,
+        0,
+        b - 12,
+      )
+    }
+    if (f[S.Power] || f[S.Shield]) {
+      const effects = [
+        f[S.Shield] ? 'SHIELD' : '',
+        f[S.Power] ? 'SPEED ' + Math.ceil(f[S.Power]) + 's' : '',
+      ]
+        .filter(Boolean)
+        .join(' + ')
+      label(effects, middle, y + 39, 14, yellow, navy, 4)
+    }
     pill(right - 21, y, 43, 43)
     zone('pause', right - 21, y, 52, 52)
     for (let k of [-1, 1]) rect(right - 21 + k * 5, y, 6, 19, 2.6, cream)
@@ -320,38 +337,15 @@ export function hud(canvas) {
       'E  DIG',
     )
   }
-  function goal(f) {
-    const p = f[S.Phase],
-      z = f[S.Z]
-    if (p === 0)
-      return f[S.Near] < 0
-        ? 'Check the snow by the left cottages'
-        : 'Dig up the glowing snow'
-    if (p === 1)
-      return f[S.Near] === 1
-        ? 'Dig up the bell'
-        : f[S.X] < 2.6
-          ? 'Find the bell to the right'
-          : 'Look for the bell by the bridge'
-    if (p === 2)
-      return z < 11 ? 'Cross the bridge below' : 'Reach the sled by the flags'
-    if (p === 4) return 'Run past the tree to the flags!'
-    if (p !== 3) return ''
-    const missing = [1, 2, 4].find((bit) => !(f[S.Mask] & bit))
-    const [place, lo, hi] = {
-      1: ['Market', 20, 36],
-      2: ['Lake', 38, 52],
-      4: ['Pines', 54, 67],
-    }[missing] || ['Vault', 67, 71]
-    const hint =
-      z < lo
-        ? 'Head down to the '
-        : z > hi
-          ? 'Go back up to the '
-          : missing
-            ? 'Dig in the '
-            : 'Open the '
-    return hint + place
+
+  function compass(world, x, y) {
+    const angle = Math.atan2(0.618 * world.dz, world.dx)
+    circle(x, y, 16, navy, cream, 1.2)
+    c.save()
+    c.translate(x, y)
+    c.rotate(angle)
+    shape([12, 0, -8, -8, -4, 0, -8, 8], '#19ffd7', cream, 1.4)
+    c.restore()
   }
   function menu(game) {
     const { f, paused, title, record, sound } = game
@@ -372,9 +366,9 @@ export function hud(canvas) {
       c.fillRect(0, 0, w, h)
       drawTitle(x, y, s)
       const by = portrait ? h * 0.783 : y + 151 * s
-      button('start', 'PLAY', x, by, 207, 57)
+      button('start', game.continue ? 'RESUME' : 'PLAY', x, by, 207, 57)
       button('help', 'HOW TO PLAY', x, by + 62, 161, 34, cream)
-      if (record) label('BEST    ' + record, x, by + 104, 16, cream, navy, 3)
+      if (record) label('BANKED    ' + record, x, by + 104, 16, cream, navy, 3)
       button(
         'sound',
         sound.muted ? 'SOUND OFF' : 'SOUND ON',
@@ -396,13 +390,23 @@ export function hud(canvas) {
         'Move with WASD, arrows or the stick.',
         'Dig with E at a glowing  ?',
         'Shift dashes. Space jumps.',
-        'Rescue Pip and reach the red sled.',
-        'Dig in the Market, Lake and Pines.',
-        'At 100 wake, run until he sleeps!',
+        'Ghosts can wake if you get too close.',
+        'Follow the arrow to the central ring.',
+        'Bank your haul. Keep exploring!',
       ]
       lines.forEach((s, i) =>
         label(s, mid, y - 124 + i * 29, 15, cream, null, 0, 343),
       )
+      if (paused) {
+        const count = f[S.Collections].toString(2).split('1').length - 1
+        label(
+          'FINDS ' + count + '/9     •     ESCAPES ' + f[S.Escapes],
+          mid,
+          y + 33,
+          14,
+          teal,
+        )
+      }
       button(
         paused ? 'resume' : 'back',
         paused ? 'RESUME' : 'GOT IT',
@@ -430,85 +434,6 @@ export function hud(canvas) {
       )
       return
     }
-    const lost = f[S.Phase] === 6,
-      win = f[S.Phase] === 5,
-      vault = f[S.Phase] === 8
-    if (!lost && !win) {
-      const y = bottom - 93
-      const b = min(371, w - 30)
-      rect(mid, y, b, 85, 24, navy, cream, 2)
-      label(
-        vault ? 'THE FROST VAULT' : 'THE BELL WILL WAKE HIM',
-        mid,
-        y - 16,
-        20,
-        yellow,
-      )
-      label(
-        vault
-          ? f[S.Count] === 18
-            ? 'All finds!   +1,000 bonus either way'
-            : 'Take the crown and run, or bank your haul?'
-          : 'Sneak across or risk a chase to the sled?',
-        mid,
-        y + 15,
-        14,
-        cream,
-      )
-      button(
-        'no',
-        vault ? 'CASH OUT' : 'SNEAK',
-        mid - 91,
-        bottom - 15,
-        171,
-        45,
-        cream,
-      )
-      button(
-        'yes',
-        vault ? 'TAKE  +1,000' : 'RING  +500',
-        mid + 91,
-        bottom - 15,
-        171,
-        45,
-      )
-      return
-    }
-    const x = portrait ? mid : w * 0.245,
-      y = portrait ? h * 0.262 : h * 0.49
-    rect(x, y, 335, 294, 29, navy, cream, 3)
-    label(
-      lost
-        ? 'SNOWED IN!'
-        : f[S.Wake] === 100 && f[S.Chasing] === 0 && f[S.Z] > 78
-          ? 'VAULT HEIST!'
-          : 'SAFE & SOUND',
-      x,
-      y - 102,
-      29,
-      yellow,
-    )
-    label(
-      (lost ? 'BANKED   ' : 'SCORE   ') + f[S.Bank].toLocaleString('en-US'),
-      x,
-      y - 59,
-      24,
-    )
-    label(
-      'Found ' + f[S.Count] + ' / 18     •     Best ' + record,
-      x,
-      y - 21,
-      16,
-      teal,
-    )
-    button(
-      'retry',
-      lost && f[S.Bank] ? 'RETRY FROM SLED' : 'PLAY AGAIN',
-      x,
-      y + 38,
-      255,
-    )
-    button('home', 'TITLE', x, y + 99, 144, 33, cream)
   }
   const drawTitle = title
   function draw(game, world, t) {
@@ -522,51 +447,36 @@ export function hud(canvas) {
         '#ffffffe0',
       )
     }
-    for (let mark of world.marks) marker(mark, t, world.px)
-    if (game.help || game.title || game.paused || game.f[S.Phase] >= 5) {
-      if (!game.title && !game.paused && game.f[S.Phase] >= 7) status(game)
+    const ghost = world.marks.find((m) => m.kind === 'alarm')
+    for (const mark of world.marks) {
+      const [x, y] = world.player
+      if (
+        mark.kind !== 'alarm' &&
+        Math.abs(mark.point[0] - x) < world.px * 1.35 &&
+        Math.abs(mark.point[1] - y) < world.px * 1.85
+      ) {
+        mark.point[1] = y - world.px * 2.11
+      }
+      if (
+        ghost &&
+        mark.kind !== 'alarm' &&
+        mark.kind !== 'goal' &&
+        Math.abs(ghost.point[0] + world.px * 1.45 - mark.point[0]) <
+          world.px * 1.96 &&
+        Math.abs(ghost.point[1] - mark.point[1]) < world.px * 2.12
+      )
+        continue
+      if (mark.kind !== 'goal' && mark.point[1] < top + 45) continue
+      marker(mark, t, world.px)
+    }
+    if (game.help || game.title || game.paused) {
       if (game.help && game.title) menu({ ...game, title: false })
       else menu(game)
       return
     }
-    status(game)
+
     const { f } = game
-    const y = top + (portrait ? 99 : 72),
-      b = min(338, w - 44)
-    const goalText = goal(f)
-    pill(w / 2, y, b, 32, f[S.Chasing] ? '#b0243b' : '#142f4cef')
-    label(goalText, w / 2, y + 1, 16, cream, null, 2, b - 21)
-    if (f[S.Phase] === 3)
-      for (let i = 0; i < 3; i++) {
-        const x = w / 2 + (i - 1) * 81
-        rect(
-          x,
-          y + 34,
-          77,
-          24,
-          12,
-          f[S.Mask] & (1 << i) ? teal : navy,
-          cream,
-          1.3,
-        )
-        label(
-          ['MARKET', 'LAKE', 'PINES'][i],
-          x,
-          y + 34,
-          11,
-          f[S.Mask] & (1 << i) ? navy : cream,
-        )
-      }
-    if (f[S.Phase] === 3 && f[S.Mask] === 7) {
-      rect(w / 2, y + 64, 236, 23, 10, navy)
-      label(
-        f[S.Count] + ' / 18    •    Find all for +1,000',
-        w / 2,
-        y + 64,
-        12,
-        yellow,
-      )
-    }
+    status(game, world)
     actions(game)
     const toast = game.toast
     if (toast.life > 0) {
